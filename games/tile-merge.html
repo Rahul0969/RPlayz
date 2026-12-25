@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<title>Tile Merge 3D</title>
+<style>
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#070b14; font-family:system-ui,-apple-system,sans-serif; color:#f1f5f9; touch-action:none; user-select:none; }
+  canvas { display:block; width:100%; height:100%; }
+  #hud { position:fixed; top:calc(12px + env(safe-area-inset-top,0px)); left:14px; right:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; z-index:10; }
+  .pill { background:rgba(15,23,42,0.82); backdrop-filter:blur(10px); border:1px solid rgba(56,189,248,0.35); border-radius:14px; padding:8px 14px; font-weight:800; font-size:14px; }
+  button.btn { border:1px solid rgba(34,211,238,0.5); background:rgba(14,165,233,0.18); color:#e0f2fe; border-radius:12px; padding:8px 14px; font-weight:800; font-size:13px; cursor:pointer; }
+  #hint { position:fixed; bottom:calc(18px + env(safe-area-inset-bottom,0px)); left:0; right:0; text-align:center; font-size:13px; color:#94a3b8; font-weight:600; pointer-events:none; }
+  #over { position:fixed; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; gap:12px; background:rgba(7,11,20,0.85); backdrop-filter:blur(8px); z-index:20; }
+  #over h2 { margin:0; font-size:36px; color:#22d3ee; }
+</style>
+</head>
+<body>
+<div id="hud">
+  <div class="pill">TILE MERGE 3D</div>
+  <div class="pill">SCORE <b id="sc">0</b> &nbsp;•&nbsp; BEST <b id="bs">0</b></div>
+  <button class="btn" id="rst">↻ New</button>
+</div>
+<div id="hint">Swipe or use Arrow Keys / WASD to merge glowing 3D cubes</div>
+<div id="over"><h2>Game Over</h2><p id="omsg"></p><button class="btn" id="again" style="font-size:16px;padding:12px 28px">Play Again</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  document.body.prepend(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x070b14);
+  const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 60);
+  camera.position.set(0, 7.6, 5.4); camera.lookAt(0, 0, 0.15);
+  const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
+  window.addEventListener('resize', resize); resize();
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.0));
+  const dl = new THREE.DirectionalLight(0x38bdf8, 0.9); dl.position.set(4, 9, 5); scene.add(dl);
+  const pl = new THREE.PointLight(0xec4899, 1.0, 20); pl.position.set(-4, 5, -3); scene.add(pl);
+
+  // Obsidian Base Board
+  const boardMesh = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.35, 4.9), new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.6 }));
+  boardMesh.position.y = -0.25; scene.add(boardMesh);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+    const slot = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.08, 1.02), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 }));
+    slot.position.set(c * 1.15 - 1.725, -0.05, r * 1.15 - 1.725); scene.add(slot);
+  }
+
+  const COLORS = { 2:'#38bdf8', 4:'#22d3ee', 8:'#34d399', 16:'#facc15', 32:'#fb923c', 64:'#f43f5e', 128:'#a855f7', 256:'#ec4899', 512:'#6366f1', 1024:'#eab308', 2048:'#ffffff' };
+  const texCache = new Map();
+  function numTex(v) {
+    if (texCache.has(v)) return texCache.get(v);
+    const cv = document.createElement('canvas'); cv.width = 128; cv.height = 128;
+    const x = cv.getContext('2d');
+    const col = COLORS[v] || '#f472b6';
+    x.fillStyle = col; x.fillRect(0, 0, 128, 128);
+    x.strokeStyle = 'rgba(255,255,255,0.45)'; x.lineWidth = 8; x.strokeRect(4, 4, 120, 120);
+    x.fillStyle = v >= 16 && v < 2048 ? '#ffffff' : '#0b1220';
+    x.font = `900 ${v >= 1024 ? 36 : (v >= 128 ? 44 : 56)}px system-ui`;
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(String(v), 64, 68);
+    const t = new THREE.CanvasTexture(cv); texCache.set(v, t); return t;
+  }
+
+  let grid = [], tileGroup = new THREE.Group(), score = 0;
+  let best = parseInt(localStorage.getItem('tile3d_best') || '0', 10);
+  $('bs').textContent = best;
+  scene.add(tileGroup);
+
+  function rebuildMeshes() {
+    while (tileGroup.children.length) tileGroup.remove(tileGroup.children[0]);
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+      const v = grid[r][c]; if (!v) continue;
+      const h = 0.35 + Math.min(0.65, Math.log2(v) * 0.06);
+      const t = numTex(v);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.96, h, 0.96), new THREE.MeshStandardMaterial({ map: t, roughness: 0.2, metalness: 0.35 }));
+      m.position.set(c * 1.15 - 1.725, h / 2, r * 1.15 - 1.725);
+      tileGroup.add(m);
+    }
+    $('sc').textContent = score;
+    if (score > best) { best = score; localStorage.setItem('tile3d_best', best); $('bs').textContent = best; }
+  }
+
+  function addRandom() {
+    const empty = [];
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) if (!grid[r][c]) empty.push([r, c]);
+    if (!empty.length) return;
+    const [r, c] = empty[Math.floor(Math.random() * empty.length)];
+    grid[r][c] = Math.random() < 0.85 ? 2 : 4;
+  }
+
+  function slideLine(arr) {
+    const f = arr.filter(x => x), out = [];
+    for (let i = 0; i < f.length; i++) {
+      if (f[i] === f[i + 1]) { const m = f[i] * 2; out.push(m); score += m; i++; }
+      else out.push(f[i]);
+    }
+    while (out.length < 4) out.push(0);
+    return out;
+  }
+
+  function canMove() {
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+      if (!grid[r][c]) return true;
+      if (c < 3 && grid[r][c] === grid[r][c+1]) return true;
+      if (r < 3 && grid[r][c] === grid[r+1][c]) return true;
+    }
+    return false;
+  }
+
+  function move(dir) {
+    const before = JSON.stringify(grid);
+    if (dir === 'left' || dir === 'right') {
+      for (let r = 0; r < 4; r++) {
+        let row = dir === 'right' ? [...grid[r]].reverse() : [...grid[r]];
+        row = slideLine(row);
+        grid[r] = dir === 'right' ? row.reverse() : row;
+      }
+    } else {
+      for (let c = 0; c < 4; c++) {
+        let col = [grid[0][c], grid[1][c], grid[2][c], grid[3][c]];
+        if (dir === 'down') col.reverse();
+        col = slideLine(col);
+        if (dir === 'down') col.reverse();
+        for (let r = 0; r < 4; r++) grid[r][c] = col[r];
+      }
+    }
+    if (JSON.stringify(grid) !== before) {
+      addRandom(); rebuildMeshes();
+      if (!canMove()) { $('omsg').textContent = `Final score: ${score}`; $('over').style.display = 'flex'; }
+    }
+  }
+
+  function init() {
+    grid = Array.from({ length: 4 }, () => [0, 0, 0, 0]); score = 0;
+    addRandom(); addRandom(); rebuildMeshes();
+    $('over').style.display = 'none';
+  }
+  $('rst').onclick = $('again').onclick = init;
+  init();
+
+  window.addEventListener('keydown', e => {
+    const m = { ArrowLeft:'left', KeyA:'left', ArrowRight:'right', KeyD:'right', ArrowUp:'up', KeyW:'up', ArrowDown:'down', KeyS:'down' }[e.code];
+    if (m) { e.preventDefault(); move(m); }
+  });
+  let sx = 0, sy = 0;
+  window.addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; });
+  window.addEventListener('pointerup', e => {
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (Math.hypot(dx, dy) < 28) return;
+    move(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up'));
+  });
+
+  function loop(t) {
+    requestAnimationFrame(loop);
+    camera.position.x = Math.sin(t * 0.0005) * 0.5;
+    camera.lookAt(0, 0, 0.15);
+    renderer.render(scene, camera);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

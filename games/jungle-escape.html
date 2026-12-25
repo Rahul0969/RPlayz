@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<title>Jungle Escape 3D</title>
+<style>
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#143825; font-family:system-ui,-apple-system,sans-serif; color:#f8fafc; touch-action:none; user-select:none; }
+  canvas { display:block; width:100%; height:100%; }
+  #hud { position:fixed; top:calc(12px + env(safe-area-inset-top,0px)); left:14px; right:14px; display:flex; justify-content:space-between; pointer-events:none; z-index:10; }
+  .pill { background:rgba(12,34,22,0.82); backdrop-filter:blur(10px); border:1px solid rgba(74,222,128,0.45); border-radius:14px; padding:8px 14px; font-weight:800; font-size:14px; box-shadow:0 6px 20px rgba(0,0,0,0.3); }
+  .ctrl { position:fixed; bottom:calc(20px + env(safe-area-inset-bottom,0px)); left:16px; right:16px; display:flex; justify-content:space-between; align-items:flex-end; z-index:10; pointer-events:none; }
+  .cbtn { pointer-events:auto; width:64px; height:64px; border-radius:50%; border:2px solid rgba(74,222,128,0.65); background:rgba(12,34,22,0.6); color:#fff; font-size:20px; font-weight:900; backdrop-filter:blur(6px); }
+  .cbtn:active { transform:scale(0.92); background:rgba(74,222,128,0.35); }
+  .cbtn.jmp { border-color:#facc15; background:rgba(250,204,21,0.28); font-size:12px; width:74px; height:74px; }
+  #menu { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:radial-gradient(circle at center,rgba(34,197,94,0.25),rgba(10,26,18,0.92)); backdrop-filter:blur(8px); text-align:center; padding:24px; z-index:20; }
+  h1 { margin:0; font-size:clamp(34px,7vw,56px); font-weight:900; background:linear-gradient(90deg,#4ade80,#facc15); -webkit-background-clip:text; color:transparent; }
+  #go { font:900 18px system-ui; padding:14px 40px; border:0; border-radius:999px; background:linear-gradient(90deg,#22c55e,#eab308); color:#071a10; cursor:pointer; box-shadow:0 8px 24px rgba(34,197,94,0.4); }
+</style>
+</head>
+<body>
+<div id="hud">
+  <div class="pill">DIST <b id="ds">0</b>m &nbsp;•&nbsp; BEST <b id="bs">0</b>m</div>
+  <div class="pill">🪙 <b id="cn">0</b></div>
+</div>
+<div class="ctrl">
+  <div style="display:flex;gap:10px">
+    <button class="cbtn" id="left">◀</button>
+    <button class="cbtn" id="right">▶</button>
+  </div>
+  <button class="cbtn jmp" id="jump">JUMP</button>
+</div>
+<div id="menu">
+  <h1>JUNGLE ESCAPE 3D</h1>
+  <p id="msg" style="margin:0;color:#d1fae5;font-size:15px">Sprint through the ancient jungle trail.<br>Dodge logs &amp; boulders, jump barriers, grab gold!<br>PC: <b>A/D or Arrows</b> + <b>Space</b> &nbsp;|&nbsp; Mobile: Swipe or Buttons</p>
+  <button id="go">RUN NOW</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  document.body.prepend(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1f4e35);
+  scene.fog = new THREE.Fog(0x1f4e35, 22, 85);
+
+  const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 140);
+  const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
+  window.addEventListener('resize', resize); resize();
+
+  scene.add(new THREE.HemisphereLight(0xdcfce7, 0x14532d, 1.0));
+  const sun = new THREE.DirectionalLight(0xfef08a, 1.1);
+  sun.position.set(12, 22, 10); sun.castShadow = true; scene.add(sun);
+
+  const pc = document.createElement('canvas'); pc.width = 256; pc.height = 256;
+  const px = pc.getContext('2d');
+  px.fillStyle = '#5c4028'; px.fillRect(0, 0, 256, 256);
+  px.fillStyle = '#2d5a36'; px.fillRect(0, 0, 32, 256); px.fillRect(224, 0, 32, 256);
+  for (let i = 0; i < 400; i++) {
+    px.fillStyle = i % 2 ? '#6b4c30' : '#4a321e';
+    px.fillRect(36 + Math.random()*184, Math.random()*256, 4, 8);
+  }
+  const pathTex = new THREE.CanvasTexture(pc);
+  pathTex.wrapS = pathTex.wrapT = THREE.RepeatWrapping;
+  pathTex.repeat.set(1, 12);
+
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(11, 160), new THREE.MeshLambertMaterial({ map: pathTex }));
+  ground.rotation.x = -Math.PI / 2; ground.position.z = -65; ground.receiveShadow = true; scene.add(ground);
+
+  const sideGrass = new THREE.Mesh(new THREE.PlaneGeometry(80, 160), new THREE.MeshLambertMaterial({ color: 0x166534 }));
+  sideGrass.rotation.x = -Math.PI / 2; sideGrass.position.set(0, -0.05, -65); scene.add(sideGrass);
+
+  const trees = [];
+  for (let i = 0; i < 24; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const t = new THREE.Group();
+    const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.38, 3.2, 7), new THREE.MeshLambertMaterial({ color: 0x5c3a21 }));
+    tr.position.y = 1.6; t.add(tr);
+    const crown = new THREE.Mesh(new THREE.ConeGeometry(2.1, 4.2, 7), new THREE.MeshLambertMaterial({ color: i%3===0?0x15803d:0x16a34a }));
+    crown.position.y = 4.2; t.add(crown);
+    t.position.set(side * (6.2 + Math.random()*2.5), 0, -i * 5.8);
+    scene.add(t); trees.push(t);
+  }
+
+  const hero = new THREE.Group(); scene.add(hero);
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.95, 0.45), new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4 }));
+  torso.position.y = 1.2; torso.castShadow = true; hero.add(torso);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), new THREE.MeshStandardMaterial({ color: 0xfde0c1 }));
+  head.position.y = 1.98; head.castShadow = true; hero.add(head);
+  const legL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.72, 0.28), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+  legL.position.set(-0.2, 0.36, 0); hero.add(legL);
+  const legR = legL.clone(); legR.position.x = 0.2; hero.add(legR);
+
+  const LANES = [-2.7, 0, 2.7];
+  let on = false, lane = 1, xPos = 0, yPos = 0, yVel = 0, grounded = true;
+  let dist = 0, coins = 0, speed = 22, last = 0, spawnT = 0, objs = [];
+  let best = parseInt(localStorage.getItem('jungle_best') || '0', 10);
+  $('bs').textContent = best;
+
+  let actx = null;
+  function beep(f, d = 0.08, t = 'triangle') {
+    if (!actx) return;
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = t; o.frequency.value = f; g.gain.value = 0.08;
+    g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + d);
+    o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + d);
+  }
+
+  function start() {
+    if (!actx) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) actx = new AC(); }
+    objs.forEach(o => scene.remove(o.m)); objs = [];
+    lane = 1; xPos = 0; yPos = 0; yVel = 0; grounded = true;
+    dist = 0; coins = 0; speed = 22; spawnT = 0;
+    on = true; $('menu').style.display = 'none';
+  }
+  $('go').onclick = start;
+
+  const move = d => { if (on) { lane = Math.max(0, Math.min(2, lane + d)); beep(300 + lane * 60, 0.05); } };
+  const jump = () => { if (on && grounded) { yVel = 12.2; grounded = false; beep(460, 0.1, 'sine'); } };
+  $('left').onpointerdown = () => move(-1);
+  $('right').onpointerdown = () => move(1);
+  $('jump').onpointerdown = jump;
+  window.addEventListener('keydown', e => {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') move(-1);
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') move(1);
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') { e.preventDefault(); jump(); }
+  });
+  let sx = 0, sy = 0;
+  window.addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; });
+  window.addEventListener('pointerup', e => {
+    const dx = e.clientX - sx, dy = sy - e.clientY;
+    if (Math.hypot(dx, dy) < 32) return;
+    if (Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? 1 : -1);
+    else if (dy > 28) jump();
+  });
+
+  function spawn() {
+    const l = Math.floor(Math.random() * 3);
+    const r = Math.random();
+    if (r < 0.38) {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.12, 16), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+      m.rotation.x = Math.PI / 2; m.position.set(LANES[l], 1.1, -95);
+      scene.add(m); objs.push({ m, kind: 'coin' });
+    } else if (r < 0.7) {
+      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 0), new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9 }));
+      m.position.set(LANES[l], 0.85, -95); m.castShadow = true;
+      scene.add(m); objs.push({ m, kind: 'rock' });
+    } else {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 2.2, 8), new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.85 }));
+      m.rotation.z = Math.PI / 2; m.position.set(LANES[l], 0.42, -95); m.castShadow = true;
+      scene.add(m); objs.push({ m, kind: 'log' });
+    }
+  }
+
+  function loop(t) {
+    requestAnimationFrame(loop);
+    const dt = Math.min(0.05, (t - last) / 1000); last = t;
+    if (on) {
+      speed = Math.min(46, speed + dt * 0.65);
+      pathTex.offset.y -= speed * dt * 0.08;
+      trees.forEach(tr => { tr.position.z += speed * dt; if (tr.position.z > 10) tr.position.z -= 139; });
+      xPos += (LANES[lane] - xPos) * Math.min(1, dt * 12);
+      yVel -= 30 * dt; yPos += yVel * dt;
+      if (yPos <= 0) { yPos = 0; yVel = 0; grounded = true; }
+      hero.position.set(xPos, yPos, 0);
+      const sw = grounded ? Math.sin(t * 0.018) * 0.55 : 0.25;
+      legL.rotation.x = sw; legR.rotation.x = -sw;
+
+      spawnT -= dt;
+      if (spawnT <= 0) { spawn(); spawnT = Math.max(0.45, 1.0 - speed * 0.01); }
+
+      objs = objs.filter(o => {
+        o.m.position.z += speed * dt;
+        if (o.kind === 'coin') o.m.rotation.z += dt * 4;
+        if (Math.abs(o.m.position.z) < 1.05 && Math.abs(o.m.position.x - xPos) < 1.1) {
+          if (o.kind === 'coin') {
+            if (yPos < 2.1) { coins++; beep(920, 0.09, 'sine'); scene.remove(o.m); return false; }
+          } else {
+            const hitH = o.kind === 'log' ? 0.8 : 1.55;
+            if (yPos < hitH) {
+              on = false; beep(130, 0.35, 'sawtooth');
+              if (dist > best) { best = Math.floor(dist); localStorage.setItem('jungle_best', best); }
+              $('msg').innerHTML = `Caught! Distance: <b>${Math.floor(dist)}m</b> • Coins: <b>${coins}</b>`;
+              $('go').textContent = 'RUN AGAIN'; $('menu').style.display = 'flex';
+            }
+          }
+        }
+        if (o.m.position.z > 12) { scene.remove(o.m); return false; }
+        return true;
+      });
+      dist += speed * dt * 0.65;
+      $('ds').textContent = Math.floor(dist); $('bs').textContent = Math.max(best, Math.floor(dist));
+      $('cn').textContent = coins;
+    }
+    camera.position.set(xPos * 0.45, 4.4, 7.2);
+    camera.lookAt(xPos * 0.25, 1.4, -14);
+    renderer.render(scene, camera);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
