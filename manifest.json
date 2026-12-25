@@ -1,0 +1,9 @@
+{
+  "name": "RPlayz — Play & Download 3D Games Offline",
+  "short_name": "RPlayz",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#070b14",
+  "theme_color": "#22d3ee",
+  "description": "Play 6 full-3D browser games in Portrait or Landscape mode or download standalone HTML files for offline play."
+}
